@@ -270,6 +270,19 @@ def test_parallel_gpus_with_free_parses_nvidia_smi(monkeypatch):
     ]
 
 
+
+def test_parallel_gpus_unified_memory_reports_na(monkeypatch):
+    """GB10 (DGX Spark) shares the host's memory: nvidia-smi says [N/A]; the host's RAM stands in, no crash."""
+    monkeypatch.setattr(parallel, '_host_bytes', lambda field: {'MemTotal': 128 << 30, 'MemAvailable': 100 << 30}[field])
+    monkeypatch.delenv('CUDA_VISIBLE_DEVICES', raising=False)
+    for csv in ('0, GPU-f549-2738, [N/A], [N/A]\n', '0, GPU-f549-2738, [Not Supported], [Not Supported]\n'):
+        monkeypatch.setattr(parallel.subprocess, 'run', lambda *a, _c=csv, **kw: type('P', (), {'stdout': _c})())
+        assert parallel._gpus_with_free() == [('GPU-f549-2738', 128 << 30, 100 << 30)]
+        three = csv.rsplit(',', 1)[0] + '\n'
+        monkeypatch.setattr(parallel.subprocess, 'run', lambda *a, _c=three, **kw: type('P', (), {'stdout': _c})())
+        assert parallel._gpus() == [('GPU-f549-2738', 128 << 30)]
+
+
 # ---------------------------------------------------------------- 2. Bit-exact multi-rank glm5_next & deepseek_v41
 
 

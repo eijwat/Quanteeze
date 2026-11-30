@@ -166,6 +166,27 @@ def _host_id(name=None):
 
 # -- the launch ------------------------------------------------------------------------------------
 
+def _host_bytes(field):
+    """`field` of /proc/meminfo (MemTotal, MemAvailable) in bytes, else the RAM sysconf tells; 0 where neither can."""
+    try:
+        with open('/proc/meminfo') as f:
+            for line in f:
+                if line.startswith(field + ':'):
+                    return int(line.split()[1]) << 10
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def _mib_bytes(value, field):
+    """nvidia-smi's MiB as bytes.  A GPU sharing the host's memory (GB10 / DGX Spark, Jetson) reports
+    `[N/A]` ("Not Supported" on some drivers): the host's `field` stands in for it."""
+    return int(value) << 20 if value.isdigit() else _host_bytes(field)
+
+
 def _gpus():
     """[(name, bytes)] of the GPUs this process may use: CUDA_VISIBLE_DEVICES's names where it is
     set, else nvidia-smi's UUIDs; none where nvidia-smi cannot say."""
@@ -175,7 +196,7 @@ def _gpus():
     except (OSError, subprocess.SubprocessError):
         return []
     found = [[f.strip() for f in line.split(',')] for line in out.splitlines() if line.count(',') == 2]
-    gpus = [(uuid, int(mib) << 20, index) for index, uuid, mib in found]
+    gpus = [(uuid, _mib_bytes(mib, 'MemTotal'), index) for index, uuid, mib in found]
     visible = os.environ.get('CUDA_VISIBLE_DEVICES')
     if visible is None:
         return [(uuid, total) for uuid, total, _ in gpus]
@@ -197,7 +218,8 @@ def _gpus_with_free():
     except (OSError, subprocess.SubprocessError):
         return []
     found = [[f.strip() for f in line.split(',')] for line in out.splitlines() if line.count(',') == 3]
-    gpus = [(uuid, int(total) << 20, int(free) << 20, index) for index, uuid, total, free in found]
+    gpus = [(uuid, _mib_bytes(total, 'MemTotal'), _mib_bytes(free, 'MemAvailable'), index)
+            for index, uuid, total, free in found]
     visible = os.environ.get('CUDA_VISIBLE_DEVICES')
     if visible is None:
         return [(uuid, total, free) for uuid, total, free, _ in gpus]
