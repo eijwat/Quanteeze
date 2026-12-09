@@ -104,3 +104,12 @@ def test_requests_at_once_in_japanese():
     assert untranslated == []
     leftover = [j for j in out[-len(reasons) - 1:-1] if 'the ' in j]   # each reason in Japanese, not left in English
     assert leftover == []
+
+
+def test_try_a_prompt_images_in_japanese():
+    """The image attach row under Try a prompt."""
+    page = HTML.read_text(encoding='utf-8')
+    note = page[page.index('<span class="note">or paste or drop'):].split('</span>')[0].removeprefix('<span class="note">')
+    shown = ['Attach images', 'Remove', note]
+    untranslated = [s for s, j in zip(shown, swap(shown)) if not (j and japanese(j))]
+    assert untranslated == []

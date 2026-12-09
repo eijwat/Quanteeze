@@ -119,6 +119,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .ask { border: 1px solid var(--accent); border-radius: 10px; padding: 12px; margin-top: 12px; background: var(--accent-soft); }
 textarea { width: 100%; font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; resize: vertical; }
 .reply { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.thumbs:empty { display: none; }
+.thumb { position: relative; }
+.thumb img { display: block; height: 72px; max-width: 160px; object-fit: contain; border-radius: 6px; border: 1px solid var(--line); background: var(--page); }
+.thumb button { position: absolute; top: 3px; right: 3px; padding: 0 6px; line-height: 1.4; font-size: 12px; }
+textarea.dropping { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 #try-think { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--page); }
 #try-think > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 #try-thinking { margin-top: 6px; max-height: 260px; overflow-y: auto; }
@@ -208,6 +214,12 @@ textarea { width: 100%; font: inherit; color: var(--ink); background: var(--page
     <section class="card">
       <h2>Try a prompt</h2>
       <textarea id="try-text" rows="3" placeholder="Ask the model something…" aria-label="Prompt"></textarea>
+      <div class="bar" style="margin-top:8px">
+        <button id="try-attach" type="button">Attach images</button>
+        <input type="file" id="try-file" accept="image/*" multiple hidden>
+        <span class="note">or paste or drop them on the prompt; they go with each question until removed, to a model that reads images.</span>
+      </div>
+      <div id="try-images" class="thumbs"></div>
       <div class="bar" style="margin-top:8px">
         <span class="bar" id="try-knobs">
           <select id="try-thinks" aria-label="Thinking">
@@ -912,9 +924,28 @@ async function streamPrompt(body) {
   }
 }
 
+// images to send with the prompt, as data: URLs (OpenAI image_url parts)
+const TRY_IMAGES = [];
+function renderImages() {
+  $('try-images').replaceChildren(...TRY_IMAGES.map((url, i) => el('span', {class: 'thumb'},
+    el('img', {src: url, alt: ''}),
+    el('button', {type: 'button', title: 'Remove', 'aria-label': 'Remove', onclick: () => { TRY_IMAGES.splice(i, 1); renderImages(); }}, '×'))));
+}
+function addImages(files) {
+  for (const f of files) {
+    if (!f.type || !f.type.startsWith('image/')) continue;
+    const r = new FileReader();
+    r.onload = () => { TRY_IMAGES.push(r.result); renderImages(); };
+    r.readAsDataURL(f);
+  }
+}
+
 async function sendPrompt() {
-  const content = $('try-text').value.trim();
-  if (TRY || !content) return;
+  const text = $('try-text').value.trim();
+  if (TRY || (!text && !TRY_IMAGES.length)) return;
+  const content = TRY_IMAGES.length
+    ? [...TRY_IMAGES.map(url => ({type: 'image_url', image_url: {url}})), ...(text ? [{type: 'text', text}] : [])]
+    : text;
   const knobs = {
     max_tokens: +$('try-length').value,
     ...($('try-thinks').value === 'off' ? {enable_thinking: false} : {}),
@@ -958,6 +989,18 @@ async function sendPrompt() {
 }
 
 $('try-send').addEventListener('click', sendPrompt);
+$('try-attach').addEventListener('click', () => $('try-file').click());
+$('try-file').addEventListener('change', e => { addImages(e.target.files); e.target.value = ''; });
+$('try-text').addEventListener('paste', e => {
+  const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/'));
+  if (files.length) { e.preventDefault(); addImages(files); }
+});
+$('try-text').addEventListener('dragover', e => { e.preventDefault(); $('try-text').classList.add('dropping'); });
+$('try-text').addEventListener('dragleave', () => $('try-text').classList.remove('dropping'));
+$('try-text').addEventListener('drop', e => {
+  $('try-text').classList.remove('dropping');
+  if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addImages(e.dataTransfer.files); }
+});
 $('try-stop').addEventListener('click', () => { if (TRY) TRY.controller.abort(); });
 $('try-text').addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendPrompt(); }
@@ -1201,6 +1244,10 @@ init();
     'Up to 4,096 tokens': '最大 4,096 トークン',
     'Up to 16,384 tokens': '最大 16,384 トークン',
     'Send': '送る', 'Stop': '止める',
+    'Attach images': '画像を添付',
+    'or paste or drop them on the prompt; they go with each question until removed, to a model that reads images.':
+      'またはプロンプト欄に貼り付け・ドロップ。外すまで毎回の質問に添えて送ります（画像を読めるモデルのみ）。',
+    'Remove': '外す',
     'Waiting for the first token…': '最初のトークンを待っています…',
     'Stopped.': '停止しました。',
     'Its thinking': '思考の内容',
